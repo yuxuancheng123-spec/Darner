@@ -1668,7 +1668,15 @@ fn widens_exec(native: &NativeProgram) -> bool {
 /// (`CS_GenerateShadowMasks_HairOnly`) cost less unfolded on a 32-lane host: the
 /// `CS_ShadowRenderTiled` family -1.3 ms of an RTX 2080 Ti's replayed frame, -0.3 ms in the
 /// boat scene, picture unchanged (2026-12-02).
-const UNFOLDED_BY_DEFAULT: &[&str] = &["lightAtlas", "CS_ShadowRenderTiled", "CS_GenerateShadowMasks_HairOnly"];
+// Candidate: use the existing wave-wide fallback for this particle shader. On
+// RTX 5070 the folded form is refused by the driver while this form builds.
+// Rendering equivalence must be checked before this change is submitted.
+const UNFOLDED_BY_DEFAULT: &[&str] = &[
+    "lightAtlas",
+    "CS_ShadowRenderTiled",
+    "CS_GenerateShadowMasks_HairOnly",
+    "CS_UpdateSkinnedAttachMeshTreeParticles_d5e6e48d_Wrapped",
+];
 
 /// The water's tiled light (`water_shading:CS_TransmissionVolumetrics_Tiled`, `_Tiled_LocalLights`
 /// and the submerged ones, the title, 1.0.2.1). `_Tiled_LocalLights` holds 156 console VGPRs, past
@@ -2433,6 +2441,20 @@ mod tests {
         assert!(super::fold_first_in(&holding(b"water_shading:CS_TransmissionVolumetrics_Tiled_LocalLights"), &first));
         assert!(!super::fold_first_in(&holding(b"ptfx_CS_lightAtlas_Sprite"), &first));
         assert!(!super::fold_first_in(&holding(b"water_shading:CS_TransmissionVolumetrics_Tiled"), &[]));
+    }
+
+    #[test]
+    fn skinned_tree_particle_shader_is_selected_for_unfolded_fallback() {
+        use crate::dxbc::{Container, FourCC, Part};
+        let holding = |data: &'static [u8]| Container {
+            digest: [0; 16],
+            version: (0, 0),
+            parts: vec![Part { fourcc: FourCC(*b"STAT"), offset: 0, data }],
+        };
+        let skip: Vec<String> = super::UNFOLDED_BY_DEFAULT.iter().map(|name| name.to_string()).collect();
+        assert!(super::container_holds(&holding(b"GpuParticleUpdate:CS_UpdateSkinnedAttachMeshTreeParticles_d5e6e48d_Wrapped"), &skip));
+        assert!(!super::container_holds(&holding(b"GpuParticleUpdate:CS_UpdateSkinnedAttachMeshTreeParticles_other_Wrapped"), &skip));
+        assert!(!super::container_holds(&holding(b"GpuParticleUpdate:CS_UpdateSkinnedAttachMeshParticles"), &skip));
     }
 
     /// The LLVM text `dxc -dumpbin` prints for a DXIL container, when dxc
